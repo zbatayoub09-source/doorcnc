@@ -1,20 +1,33 @@
-# Slimania CNC — Algorithm Library
+# Slimania CNC - Prompt to DXF
 
-A standalone Python tool for generating original geometric CNC ornaments and exporting them as DXF files.
+A standalone generator for original geometric CNC ornament studies. Each run exports one DXF and one separate black-and-white SVG preview.
 
 ## Windows quick start
+1. Install Python 3.10+ once and enable Add Python to PATH.
+2. Double-click run.bat.
+3. Type a short design prompt.
+4. Enter width, height and safety margin in millimetres.
+5. Open the DXF from output in Aspire. Open the matching SVG for its separate preview.
 
-1. Install Python 3.10 or newer and enable **Add Python to PATH**.
-2. Double-click `run.bat`.
-3. Choose a pattern family and enter the panel dimensions in millimetres.
-4. Find the DXF in the `output` folder and open it in Aspire.
+No pip install, internet connection, ezdxf, or other third-party package is needed.
 
-The generator creates new geometry from mathematical rules; it does not trace or claim ownership of third-party artwork. Review each DXF in Aspire and simulate toolpaths before cutting.
+## Prompt examples
+- porte slimania rosette 12-point 1000x2000
+- star lattice 8-point
+- flower 10-point grid repeat
+- زخرفة سليمانية 12 نجمة
+- زهرة هندسية 8 نقاط
 
-## Included starter patterns
+Recognised prompt hints:
+- Point count: 8, 10, 12, or 16.
+- Family: rosette (default), lattice / شبكة / مشبك, or flower / زهرة.
+- Layout: grid / repeat / تكرار makes a repeated panel; otherwise a central composition with four corner medallions is made.
 
-- 8-fold rosette
-- 10-fold rosette
-- 12-fold rosette
+## Files
+- generate.py: prompt parser and R12 DXF writer.
+- run.bat: Windows launcher.
+- requirements.txt: documents that no extra packages are needed.
+- output: generated DXF files and separate SVG previews.
 
-This is the first starter pack. New independent algorithms can be added as separate Python modules without changing the existing DoorCNC editor or the `slimania-maroc` store.
+## Important
+This is a prompt-assisted rule-based generator, not a general AI that understands every free-form request. It recognises the keywords listed above; unknown wording falls back to a rosette. Inspect vectors in Aspire, check dimensions and contours, and simulate toolpaths before cutting. The designs are procedural constructions, not claims of historical authenticity or exclusive ownership.
