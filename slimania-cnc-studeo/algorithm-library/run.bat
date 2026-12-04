@@ -1,22 +1,16 @@
 @echo off
-title Ayoub CNC - Slimania DXF Generator
+title Ayoub CNC - Prompt to DXF
 cd /d "%~dp0"
 echo ==========================================
-echo   AYOUB CNC - SLIMANIA DXF GENERATOR
+echo   AYOUB CNC - PROMPT TO DXF (ASPIRE R12)
 echo ==========================================
 where py >nul 2>nul
 if errorlevel 1 (
-  echo Python was not found. Install Python 3.10+ and enable Add Python to PATH.
-  pause
-  exit /b 1
-)
-py -m pip install -r requirements.txt
-if errorlevel 1 (
-  echo Could not install required Python package.
+  echo Python launcher not found. Install Python 3.10+ and enable Add Python to PATH.
   pause
   exit /b 1
 )
 py generate.py
 echo.
-echo Your DXF files are saved in the output folder.
+echo DXF and separate SVG preview are in the output folder.
 pause
