@@ -1,125 +1,137 @@
 import math
+import re
 from pathlib import Path
 
-try:
-    import ezdxf
-except ImportError:
-    print("Missing package: ezdxf. Run run.bat again to install it.")
-    raise SystemExit(1)
-
-OUTPUT = Path(__file__).resolve().parent / "output"
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / "output"
 TAU = 2.0 * math.pi
 
 
-def add_closed_polyline(msp, points, layer="ORNAMENT"):
-    msp.add_lwpolyline(points, close=True, dxfattribs={"layer": layer})
+def pair(code, value):
+    return f"{code}\n{value}\n"
 
 
-def regular_polygon(cx, cy, radius, sides, rotation=0.0):
-    return [
-        (
-            cx + radius * math.cos(rotation + TAU * i / sides),
-            cy + radius * math.sin(rotation + TAU * i / sides),
-        )
-        for i in range(sides)
-    ]
+def poly(points, layer="ORNAMENT"):
+    s = pair(0, "POLYLINE") + pair(8, layer) + pair(66, 1) + pair(70, 1)
+    for x, y in points:
+        s += pair(0, "VERTEX") + pair(8, layer) + pair(10, f"{x:.5f}") + pair(20, f"{y:.5f}") + pair(30, "0")
+    return s + pair(0, "SEQEND") + pair(8, layer)
 
 
-def star_polygon(cx, cy, outer_radius, inner_ratio, points, rotation=0.0):
-    coords = []
-    for i in range(points * 2):
-        radius = outer_radius if i % 2 == 0 else outer_radius * inner_ratio
-        angle = rotation + math.pi * i / points
-        coords.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
-    return coords
+def regular(cx, cy, r, n, rot=0):
+    return [(cx + r * math.cos(rot + TAU*i/n), cy + r * math.sin(rot + TAU*i/n)) for i in range(n)]
 
 
-def add_rosette(msp, cx, cy, radius, points):
-    # Concentric geometric construction: outer star, inner star, and polygon rings.
-    add_closed_polyline(msp, star_polygon(cx, cy, radius, 0.48, points, math.pi / 2))
-    add_closed_polyline(msp, regular_polygon(cx, cy, radius * 0.69, points, math.pi / points))
-    add_closed_polyline(msp, star_polygon(cx, cy, radius * 0.48, 0.52, points, math.pi / 2))
-    add_closed_polyline(msp, regular_polygon(cx, cy, radius * 0.25, points, math.pi / points))
-
-    # Radial construction lines between the inner and outer rings.
-    for i in range(points * 2):
-        angle = math.pi / 2 + math.pi * i / points
-        r1, r2 = radius * 0.48, radius * 0.69
-        p1 = (cx + r1 * math.cos(angle), cy + r1 * math.sin(angle))
-        p2 = (cx + r2 * math.cos(angle), cy + r2 * math.sin(angle))
-        msp.add_line(p1, p2, dxfattribs={"layer": "ORNAMENT"})
+def star(cx, cy, r, n, inner=0.48, rot=math.pi/2):
+    return [(cx + (r if i%2==0 else r*inner)*math.cos(rot+math.pi*i/n),
+             cy + (r if i%2==0 else r*inner)*math.sin(rot+math.pi*i/n)) for i in range(2*n)]
 
 
-def make_design(width, height, points, margin, filename):
-    doc = ezdxf.new("R2010")
-    doc.units = ezdxf.units.MM
-    msp = doc.modelspace()
-
-    doc.layers.new("ORNAMENT", dxfattribs={"color": 7})
-    doc.layers.new("BORDER", dxfattribs={"color": 8})
-
-    # Panel boundary is placed on a separate layer for easy selection in Aspire.
-    add_closed_polyline(
-        msp,
-        [(0, 0), (width, 0), (width, height), (0, height)],
-        layer="BORDER",
-    )
-
-    cx, cy = width / 2.0, height / 2.0
-    usable_radius = min(width, height) / 2.0 - margin
-    if usable_radius <= 0:
-        raise ValueError("Margin is too large for this panel.")
-
-    add_rosette(msp, cx, cy, usable_radius, points)
-
-    # Four corner medallions, scaled to fit inside the panel.
-    corner_radius = usable_radius * 0.19
-    offset_x = width * 0.22
-    offset_y = height * 0.22
-    for dx in (-offset_x, offset_x):
-        for dy in (-offset_y, offset_y):
-            add_rosette(msp, cx + dx, cy + dy, corner_radius, points)
-
-    OUTPUT.mkdir(exist_ok=True)
-    path = OUTPUT / filename
-    doc.saveas(path)
-    return path
+def motif(kind, cx, cy, r, n):
+    if kind == "lattice":
+        return [star(cx,cy,r,n,.58), star(cx,cy,r*.78,n,.58,math.pi/2+math.pi/n),
+                regular(cx,cy,r*.52,n,math.pi/n), regular(cx,cy,r*.26,n)]
+    if kind == "flower":
+        shapes=[]
+        for i in range(n):
+            a=TAU*i/n
+            pts=[]
+            for j in range(25):
+                t=-math.pi/n + (2*math.pi/n)*j/24
+                rr=r*(.53+.47*math.cos(t*n/2)**2)
+                pts.append((cx+rr*math.cos(a+t),cy+rr*math.sin(a+t)))
+            shapes.append(pts)
+        shapes += [regular(cx,cy,r*.48,n,math.pi/n),regular(cx,cy,r*.22,n)]
+        return shapes
+    return [star(cx,cy,r,n,.46), regular(cx,cy,r*.72,n,math.pi/n),
+            star(cx,cy,r*.48,n,.50,math.pi/2+math.pi/n),regular(cx,cy,r*.23,n,math.pi/n)]
 
 
-def ask_number(prompt, default):
-    raw = input(f"{prompt} [{default}]: ").strip()
+def detect(prompt):
+    p=prompt.lower()
+    n=12
+    for token,value in [("16",16),("12",12),("10",10),("8",8),("ستة عشر",16),("اثنا عشر",12),("عشرة",10),("ثمانية",8)]:
+        if token in p:
+            n=value
+            break
+    kind="rosette"
+    if any(w in p for w in ["lattice","شبكة","مشبك","متداخل","grille"]): kind="lattice"
+    if any(w in p for w in ["flower","زهرة","ورد","floral"]): kind="flower"
+    layout="grid" if any(w in p for w in ["grid","تكرار","repeat","allover"]) else "panel"
+    return n,kind,layout
+
+
+def make_design(width,height,n,kind,layout,margin,stem):
+    safe=min(width,height)/2-margin
+    if width<=0 or height<=0 or safe<=5: raise ValueError("Check dimensions and safety margin.")
+    shapes=[]
+    if layout=="grid":
+        cols=3 if width>=height*.75 else 2
+        rows=max(3,round(height/width*cols*1.15))
+        r=min(width/cols,height/rows)*.39
+        for ix in range(cols):
+            for iy in range(rows):
+                shapes.extend(motif(kind,width*(ix+.5)/cols,height*(iy+.5)/rows,r,n))
+    else:
+        shapes.extend(motif(kind,width/2,height/2,safe*.72,n))
+        cr=min(safe*.19,width*.105,height*.105)
+        for sx in (-1,1):
+            for sy in (-1,1):
+                shapes.extend(motif(kind,width/2+sx*width*.34,height/2+sy*height*.34,cr,n))
+
+    head=pair(0,"SECTION")+pair(2,"HEADER")+pair(9,"$ACADVER")+pair(1,"AC1009")+pair(0,"ENDSEC")
+    tables=pair(0,"SECTION")+pair(2,"TABLES")+pair(0,"TABLE")+pair(2,"LAYER")+pair(70,2)
+    for name,color in [("ORNAMENT",7),("BORDER",8)]:
+        tables+=pair(0,"LAYER")+pair(2,name)+pair(70,0)+pair(62,color)+pair(6,"CONTINUOUS")
+    tables+=pair(0,"ENDTAB")+pair(0,"ENDSEC")
+    entities=pair(0,"SECTION")+pair(2,"ENTITIES")
+    entities+=poly([(0,0),(width,0),(width,height),(0,height)],"BORDER")
+    for pts in shapes: entities+=poly(pts)
+    entities+=pair(0,"ENDSEC")+pair(0,"EOF")
+    OUT.mkdir(exist_ok=True)
+    dxf=OUT/(stem+".dxf")
+    dxf.write_text(head+tables+entities,encoding="ascii")
+
+    # A separate monochrome SVG preview accompanies every DXF.
+    sw=max(width,height)*.0007
+    svg=[f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}mm" height="{height}mm" viewBox="0 0 {width} {height}">',
+         '<rect width="100%" height="100%" fill="white"/>',
+         f'<rect x="0" y="0" width="{width}" height="{height}" fill="none" stroke="black" stroke-width="{sw}"/>']
+    for pts in shapes:
+        coords=" ".join(f"{x:.3f},{height-y:.3f}" for x,y in pts)
+        svg.append(f'<polygon points="{coords}" fill="none" stroke="black" stroke-width="{sw}" stroke-linejoin="round"/>')
+    svg.append("</svg>")
+    preview=OUT/(stem+".svg")
+    preview.write_text("\n".join(svg),encoding="utf-8")
+    return dxf,preview
+
+
+def ask(label,default):
+    raw=input(f"{label} [{default}]: ").strip()
     return float(raw) if raw else float(default)
 
 
 def main():
-    print("\nAYOUB CNC — SLIMANIA ALGORITHM GENERATOR")
+    print("\nAYOUB CNC - PROMPT TO DXF (R12 / ASPIRE)")
     print("----------------------------------------")
-    print("1) 8-fold rosette")
-    print("2) 10-fold rosette")
-    print("3) 12-fold rosette")
-    choice = input("Choose pattern (1-3) [1]: ").strip() or "1"
-    points = {"1": 8, "2": 10, "3": 12}.get(choice)
-    if points is None:
-        print("Invalid choice.")
-        return
-
-    width = ask_number("Panel width in mm", 1000)
-    height = ask_number("Panel height in mm", 2000)
-    margin = ask_number("Safety margin in mm", 35)
-    if width <= 0 or height <= 0 or margin < 0:
-        print("Dimensions must be positive and margin cannot be negative.")
-        return
-
-    filename = f"slimania_{points}fold_{int(width)}x{int(height)}mm.dxf"
+    print("Examples: porte slimania 12-point 1000x2000")
+    print("          flower 8-point grid")
+    prompt=input("Design prompt: ").strip() or "slimania rosette 12-point"
+    n,kind,layout=detect(prompt)
+    width=ask("Panel width mm",1000)
+    height=ask("Panel height mm",2000)
+    margin=ask("Safety margin mm",35)
+    stem=re.sub(r"[^a-zA-Z0-9_-]+","_",f"ayoub_{kind}_{n}fold_{int(width)}x{int(height)}")[:80]
     try:
-        result = make_design(width, height, points, margin, filename)
+        dxf,preview=make_design(width,height,n,kind,layout,margin,stem)
     except Exception as exc:
-        print(f"Could not generate DXF: {exc}")
+        print(f"Generation error: {exc}")
         return
+    print("\nCreated:")
+    print(f"DXF: {dxf}")
+    print(f"Separate preview: {preview}")
+    print("Open DXF in Aspire; inspect vectors and simulate toolpaths before cutting.")
 
-    print(f"\nDXF created: {result}")
-    print("Open it in Aspire, check dimensions, then simulate toolpaths before cutting.")
 
-
-if __name__ == "__main__":
+if __name__=="__main__":
     main()
