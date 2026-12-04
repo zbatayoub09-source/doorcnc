@@ -49,7 +49,7 @@ function preset(m){model=m;const names={box:'صندوق عادي',lid:'صندو�
 function panel(name,w,h,kind='rect'){return {name,w,h,kind}}
 function rebuild(){let {w,d,h,t}=dims();panels=[];if(model==='hex'){let side=Math.min(w,d)/2,wall=h;for(let i=0;i<6;i++)panels.push(panel('جانب '+(i+1),side,wall));panels.push(panel('القاعدة',w,d));}else{panels=[panel('الأمام',w,h),panel('الخلف',w,h),panel('اليمين',d,h),panel('اليسار',d,h),panel('القاعدة',w,d)];if(model==='lid')panels.push(panel('الغطاء',w,d));if(model==='sliding'){panels.push(panel('الغطاء المنزلق',w,d));panels.push(panel('مجرى الغطاء',w,t*2));}if(model==='drawer')panels.push(panel('واجهة الدرج',w,h));}
 let n=Math.min(8,Math.floor(val('divs')));for(let i=0;i<n;i++)panels.push(panel('فاصل داخلي '+(i+1),Math.max(10,d-2*t),Math.max(10,h-2*t)));
-$('dimensions').textContent=fmt(w)+' × '+fmt(d)+' × '+fmt(h)+' mm';$('panelCount').textContent=panels.length+' قطع';$('info').textContent='عدد القطع: '+panels.length+' | سماكة المادة: '+t+' mm | الوصلات: '+$('joint').selectedOptions[0].text;renderTarget();draw();drawLayout()}
+$('dimensions').textContent=fmt(w)+' × '+fmt(d)+' × '+fmt(h)+' mm';$('panelCount').textContent=panels.length+' قطع';$('info').textContent='عدد القطع: '+panels.length+' | سماكة المادة: '+t+' mm | الوصلات: '+$('joint').selectedOptions[0].text;renderTarget();if(art.length)centerArt();draw();drawLayout()}
 function renderTarget(){let s=$('target').value;$('target').innerHTML=panels.map((p,i)=>'<option value="'+i+'">'+p.name+'</option>').join('');if(s!==''&&Number(s)<panels.length)$('target').value=s}
 function tab(t){activeTab=t;document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));$('v3d').classList.toggle('active',t==='3d');$('vflat').classList.toggle('active',t==='flat');if(t==='3d')resize();else drawLayout()}
 function resize(){let r=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;canvas.width=Math.max(1,r.width*dpr);canvas.height=Math.max(1,r.height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);draw()}
@@ -60,7 +60,51 @@ function drawLayout(){let svg=$('layout'),gap=24,x=25,y=30,rowH=0,scale=Math.min
 function bounds(es){let p=[];es.forEach(e=>{if(e.pts)p.push(...e.pts);if(e.type==='circle')p.push([e.cx-e.r,e.cy-e.r],[e.cx+e.r,e.cy+e.r])});return {minX:Math.min(...p.map(q=>q[0])),maxX:Math.max(...p.map(q=>q[0])),minY:Math.min(...p.map(q=>q[1])),maxY:Math.max(...p.map(q=>q[1]))}}
 function centerArt(){if(!art.length)return;let b=artBounds||bounds(art),p=panels[Number($('target').value)];if(!p)return;const margin=20,usableW=Math.max(1,p.w-2*margin),usableH=Math.max(1,p.h-2*margin),bw=Math.max(0.001,b.maxX-b.minX),bh=Math.max(0.001,b.maxY-b.minY);$('ds').value=Math.min(usableW/bw,usableH/bh).toFixed(5);$('da').value=0;$('dxfStatus').textContent='تم ضبط الزخرفة تلقائياً في الوسط مع ترك 20 mm من كل حافة.';drawLayout();draw()}
 function removeArt(){art=[];artBounds=null;$('dxfStatus').textContent='تم حذف الزخرفة';drawLayout()}
-function parseDXF(src){let a=src.replace(/^\uFEFF/,'').replace(/\r/g,'').split('\n'),pairs=[];for(let i=0;i+1<a.length;i+=2)pairs.push([a[i].trim(),a[i+1].trim()]);let out=[];for(let i=0;i<pairs.length;i++){if(pairs[i][0]!=='0')continue;let typ=pairs[i][1].toUpperCase(),v={},j=i+1;while(j<pairs.length&&pairs[j][0]!=='0'){(v[pairs[j][0]]??=[]).push(pairs[j][1]);j++}let n=(k,d=0)=>v[k]&&isFinite(+v[k][0])?+v[k][0]:d,x=n('10'),y=n('20');if(typ==='LINE')out.push({pts:[[x,y],[n('11'),n('21')]]});if(typ==='CIRCLE')out.push({type:'circle',cx:x,cy:y,r:n('40')});if(typ==='LWPOLYLINE'){let xs=v['10']||[],ys=v['20']||[],pts=xs.map((q,k)=>[+q,+(ys[k]||0)]);if(pts.length>1)out.push({pts,closed:(n('70')&1)!==0})}if(typ==='ARC'){let r=n('40'),a=n('50')*Math.PI/180,b=n('51')*Math.PI/180;while(b<a)b+=Math.PI*2;let pts=[];for(let k=0;k<=48;k++){let q=a+(b-a)*k/48;pts.push([x+r*Math.cos(q),y+r*Math.sin(q)])}out.push({pts})}i=j-1}return out.filter(e=>e.type==='circle'||e.pts?.length>1)}
+function parseDXF(src){
+ if(src.charCodeAt(0)===0||src.includes("\\0"))throw Error('الملف Binary DXF. من Aspire عاود صدّرو ASCII DXF.');
+ const raw=src.replace(/^\\uFEFF/,'').replace(/\\r/g,'').split('\\n');
+ const pairs=[];for(let i=0;i+1<raw.length;i+=2){const code=raw[i].trim();if(code!=='')pairs.push([code,raw[i+1].trim()])}
+ const entities=[];let inEntities=false;
+ for(let i=0;i<pairs.length;i++){
+  const [c,v]=pairs[i];
+  if(c==='0'&&v==='SECTION'&&pairs[i+1]?.[0]==='2'){inEntities=pairs[i+1][1]==='ENTITIES';i++;continue}
+  if(c==='0'&&v==='ENDSEC'){inEntities=false;continue}
+  if(!inEntities||c!=='0')continue;
+  const type=v.toUpperCase(),data=[];let j=i+1;
+  while(j<pairs.length&&pairs[j][0]!=='0'){data.push(pairs[j]);j++}
+  const vals=code=>data.filter(p=>p[0]===String(code)).map(p=>p[1]);
+  const first=(code,def=0)=>{const n=Number(vals(code)[0]);return Number.isFinite(n)?n:def};
+  const ptsFrom=(xcode,ycode)=>{const xs=vals(xcode),ys=vals(ycode),out=[];for(let k=0;k<Math.min(xs.length,ys.length);k++){const x=Number(xs[k]),y=Number(ys[k]);if(Number.isFinite(x)&&Number.isFinite(y))out.push([x,y])}return out};
+  if(type==='LINE'){entities.push({pts:[[first(10),first(20)],[first(11),first(21)]]})}
+  else if(type==='LWPOLYLINE'){const pts=ptsFrom(10,20);if(pts.length>1)entities.push({pts,closed:(first(70)&1)!==0})}
+  else if(type==='POLYLINE'){
+   const pts=[];let k=j;
+   while(k<pairs.length&&pairs[k][0]==='0'&&pairs[k][1].toUpperCase()==='VERTEX'){
+    k++;const vd=[];while(k<pairs.length&&pairs[k][0]!=='0'){vd.push(pairs[k]);k++}
+    const x=Number(vd.find(p=>p[0]==='10')?.[1]),y=Number(vd.find(p=>p[0]==='20')?.[1]);if(Number.isFinite(x)&&Number.isFinite(y))pts.push([x,y]);
+   }
+   if(pts.length>1)entities.push({pts,closed:(first(70)&1)!==0});while(k<pairs.length&&pairs[k][0]!=='0')k++;i=Math.max(i,k-1);continue;
+  }
+  else if(type==='CIRCLE'){const r=first(40);if(r>0)entities.push({type:'circle',cx:first(10),cy:first(20),r})}
+  else if(type==='ARC'){
+   const r=first(40);if(r>0){let a=first(50)*Math.PI/180,b=first(51)*Math.PI/180;while(b<=a)b+=Math.PI*2;const pts=[];const count=Math.max(16,Math.ceil((b-a)/(Math.PI/36)));for(let k=0;k<=count;k++){const q=a+(b-a)*k/count;pts.push([first(10)+r*Math.cos(q),first(20)+r*Math.sin(q)])}entities.push({pts})}
+  }
+  else if(type==='ELLIPSE'){
+   const cx=first(10),cy=first(20),mx=first(11),my=first(21),ratio=first(40,1),a=first(41,0),b=first(42,Math.PI*2);let end=b;while(end<=a)end+=Math.PI*2;const major=Math.hypot(mx,my),minor=major*ratio,ang=Math.atan2(my,mx),pts=[];for(let k=0;k<=64;k++){const q=a+(end-a)*k/64,u=major*Math.cos(q),v=minor*Math.sin(q);pts.push([cx+u*Math.cos(ang)-v*Math.sin(ang),cy+u*Math.sin(ang)+v*Math.cos(ang)])}entities.push({pts,closed:Math.abs((end-a)-Math.PI*2)<.01})
+  }
+  else if(type==='SPLINE'){
+   let pts=ptsFrom(11,21);if(pts.length<2)pts=ptsFrom(10,20);
+   if(pts.length>1){
+    const smooth=[];const closed=(first(70)&1)!==0,src=closed?[...pts,pts[0],pts[1]]:pts;
+    if(src.length<3) smooth.push(...pts);
+    else {for(let k=0;k<src.length-(closed?2:1);k++){const p0=src[Math.max(0,k-1)],p1=src[k],p2=src[k+1],p3=src[Math.min(src.length-1,k+2)];for(let q=0;q<8;q++){const t=q/8,t2=t*t,t3=t2*t;smooth.push([.5*((2*p1[0])+(-p0[0]+p2[0])*t+(2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*t2+(-p0[0]+3*p1[0]-3*p2[0]+p3[0])*t3),.5*((2*p1[1])+(-p0[1]+p2[1])*t+(2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*t2+(-p0[1]+3*p1[1]-3*p2[1]+p3[1])*t3)])}}smooth.push(pts[pts.length-1])}
+    entities.push({pts:smooth,closed})
+   }
+  }
+  i=j-1;
+ }
+ return entities.filter(e=>(e.type==='circle'&&e.r>0)||(e.pts&&e.pts.length>1&&e.pts.every(p=>p.every(Number.isFinite))));
+}
 $('dxf').addEventListener('change',async e=>{let f=e.target.files[0];if(!f)return;try{art=parseDXF(await f.text());if(!art.length)throw Error('ما لقيتش عناصر مدعومة. صدر DXF بصيغة ASCII من Aspire (R12/R2000).');artBounds=bounds(art);$('dxfStatus').textContent='تم استيراد '+art.length+' عنصر: '+f.name;centerArt();drawLayout()}catch(err){$('dxfStatus').textContent='خطأ: '+err.message;alert(err.message)}});
 function dxfEntity(points,closed,layer){let s=['0','LWPOLYLINE','8',layer,'90',String(points.length),'70',closed?'1':'0'];points.forEach(p=>s.push('10',String(fmt(p[0])),'20',String(fmt(p[1]))));return s}
 function exportDXF(){let lines=['0','SECTION','2','HEADER','9','$INSUNITS','70','4','0','ENDSEC','0','SECTION','2','ENTITIES'];let x=0,y=0,g=15;panels.forEach((p,i)=>{let pts=[[x,y],[x+p.w,y],[x+p.w,y+p.h],[x,y+p.h]];lines.push(...dxfEntity(pts,true,'PANEL_'+(i+1)));if(i===Number($('target').value)&&art.length){let b=artBounds||bounds(art),sc=val('ds')||1,a=val('da')*Math.PI/180,cx=(b.minX+b.maxX)/2,cy=(b.minY+b.maxY)/2;art.forEach(e=>{let q=e.pts||Array.from({length:64},(_,k)=>[e.cx+e.r*Math.cos(k*Math.PI/32),e.cy+e.r*Math.sin(k*Math.PI/32)]);let pp=q.map(v=>{let dx=(v[0]-cx)*sc,dy=(v[1]-cy)*sc;return [x+p.w/2+dx*Math.cos(a)-dy*Math.sin(a),y+p.h/2+dx*Math.sin(a)+dy*Math.cos(a)]});lines.push(...dxfEntity(pp,!!e.closed,'DECORATION'))})}x+=p.w+g;if(x+Math.max(...panels.map(a=>a.w))>5000){x=0;y+=Math.max(...panels.map(a=>a.h))+g}});lines.push('0','ENDSEC','0','EOF');download(new Blob([lines.join('\r\n')],{type:'application/dxf'}),'box-cnc-design.dxf');$('exportStatus').textContent='تم إنشاء DXF: '+panels.length+' قطع + الزخرفة إن وجدت.'}
